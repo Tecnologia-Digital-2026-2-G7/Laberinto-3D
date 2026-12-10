@@ -1,0 +1,4 @@
+.env
+wifi_clave.h
+secrets.h
+__pycache__/

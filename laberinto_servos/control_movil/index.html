@@ -1,0 +1,190 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#0f172a">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Laberinto G7 · Control</title>
+<style>
+  :root { --fondo:#0f172a; --panel:#1e293b; --borde:#334155; --texto:#e2e8f0; --tenue:#94a3b8; --acento:#38bdf8; --ok:#22c55e; --mal:#ef4444; --oro:#f59e0b; }
+  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  html, body { margin:0; height:100%; background:var(--fondo); color:var(--texto);
+    font-family:system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; overscroll-behavior:none; touch-action:none; user-select:none; -webkit-user-select:none; }
+  main { min-height:100%; display:flex; flex-direction:column; align-items:center; gap:18px;
+    padding:calc(14px + env(safe-area-inset-top)) 16px calc(18px + env(safe-area-inset-bottom)); }
+  header { width:100%; max-width:440px; display:flex; justify-content:space-between; align-items:center; }
+  h1 { font-size:1.15rem; margin:0; font-weight:650; letter-spacing:.2px; }
+  .estado { display:flex; align-items:center; gap:7px; font-size:.85rem; color:var(--tenue); }
+  .punto { width:10px; height:10px; border-radius:50%; background:var(--mal); box-shadow:0 0 0 3px #ef444433; }
+  .punto.ok { background:var(--ok); box-shadow:0 0 0 3px #22c55e33; }
+  #meta { display:none; width:100%; max-width:440px; text-align:center; padding:12px; border-radius:14px;
+    background:#f59e0b22; border:1px solid var(--oro); color:#fde68a; font-weight:650; }
+  #base { position:relative; width:min(84vw, 340px); aspect-ratio:1; border-radius:50%;
+    background:radial-gradient(circle at 50% 50%, #1e293b 0 55%, #172033 56% 100%); border:2px solid var(--borde);
+    box-shadow:inset 0 0 40px #0006; margin-top:auto; }
+  #base::before, #base::after { content:""; position:absolute; background:var(--borde); opacity:.6; }
+  #base::before { left:50%; top:12%; bottom:12%; width:2px; transform:translateX(-50%); }
+  #base::after { top:50%; left:12%; right:12%; height:2px; transform:translateY(-50%); }
+  #palanca { position:absolute; left:50%; top:50%; width:38%; aspect-ratio:1; border-radius:50%; z-index:1;
+    transform:translate(-50%,-50%); background:radial-gradient(circle at 35% 30%, #7dd3fc, var(--acento) 55%, #0284c7);
+    box-shadow:0 8px 24px #0008; transition:transform .12s ease-out; }
+  #palanca.arrastrando { transition:none; }
+  .lectura { display:flex; gap:22px; font-variant-numeric:tabular-nums; color:var(--tenue); font-size:.95rem; }
+  .lectura b { color:var(--texto); font-weight:600; }
+  #boton { width:min(84vw, 340px); padding:20px; border-radius:18px; border:2px solid var(--borde); background:var(--panel);
+    color:var(--texto); font-size:1.1rem; font-weight:650; margin-bottom:auto; }
+  #boton.activo { background:var(--acento); color:#082f49; border-color:var(--acento); }
+  footer { font-size:.75rem; color:#64748b; text-align:center; }
+  /* ---------- pantalla de victoria ---------- */
+  #victoria { position:fixed; inset:0; z-index:10; display:none; flex-direction:column; align-items:center; justify-content:center; gap:14px;
+    background:radial-gradient(circle at 50% 40%, #78350fee, #0f172af2 70%); text-align:center; padding:24px; overflow:hidden; }
+  #victoria.visible { display:flex; animation:aparecer .35s ease-out; }
+  #victoria .trofeo { font-size:clamp(84px, 28vw, 140px); animation:saltar 1s ease-in-out infinite; filter:drop-shadow(0 10px 24px #f59e0b88); }
+  #victoria h2 { margin:0; font-size:clamp(2.2rem, 11vw, 3.4rem); color:#fde68a; letter-spacing:.5px; text-shadow:0 4px 24px #f59e0b99; }
+  #victoria p { margin:0; color:#fef3c7; font-size:1.05rem; max-width:320px; }
+  #victoria button { margin-top:12px; padding:16px 26px; border-radius:16px; border:0; background:var(--oro); color:#451a03; font-size:1.05rem; font-weight:700; }
+  .confeti { position:absolute; top:-12px; width:9px; height:14px; border-radius:2px; animation:caer linear forwards; }
+  @keyframes aparecer { from { opacity:0; transform:scale(.96); } to { opacity:1; transform:none; } }
+  @keyframes saltar { 0%,100% { transform:translateY(0) rotate(-4deg); } 50% { transform:translateY(-14px) rotate(4deg); } }
+  @keyframes caer { to { transform:translateY(110vh) rotate(720deg); } }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Laberinto G7</h1>
+    <div class="estado"><span id="punto" class="punto"></span><span id="conexion">Conectando…</span></div>
+  </header>
+  <div id="meta">¡Llegaste a la meta! Presiona el botón para jugar otra vez</div>
+  <div id="victoria" role="alertdialog" aria-live="assertive">
+    <div class="trofeo">🏆</div>
+    <h2>¡Victoria!</h2>
+    <p>La canica llegó a la meta del laberinto.</p>
+    <button id="otraVez">Jugar otra vez</button>
+  </div>
+
+  <div id="base"><div id="palanca"></div></div>
+  <div class="lectura"><span>X <b id="vx">+0.00</b></span><span>Y <b id="vy">+0.00</b></span></div>
+  <button id="boton">Centrar / nueva partida</button>
+
+  <footer id="pie">broker.emqx.io · tecdigital/g7/laberinto/control</footer>
+</main>
+
+<script src="mqtt.min.js"></script>
+<script>
+// Broker: por defecto EMQX; con ?broker=hivemq en la dirección se usa HiveMQ.
+const BROKERS = { emqx: "wss://broker.emqx.io:8084/mqtt", hivemq: "wss://broker.hivemq.com:8884/mqtt" };
+const NOMBRE_BROKER = BROKERS[new URLSearchParams(location.search).get("broker")] ? new URLSearchParams(location.search).get("broker") : "emqx";
+const BROKER = BROKERS[NOMBRE_BROKER];
+document.getElementById("pie").textContent = BROKER.split("/")[2].split(":")[0] + " · " + "tecdigital/g7/laberinto/control";
+const TEMA = "tecdigital/g7/laberinto/control";
+const TEMA_ESTADO = "tecdigital/g7/laberinto/estado";
+const HZ = 20;                       // mensajes por segundo mientras se usa
+
+let x = 0, y = 0, sw = 1, activo = false, cerosPendientes = 0;
+const $ = id => document.getElementById(id);
+
+// ---------- MQTT ----------
+const cliente = mqtt.connect(BROKER, { clientId: "movil-g7-" + Math.random().toString(16).slice(2, 8), reconnectPeriod: 1500, connectTimeout: 8000 });
+function conexion(ok, texto) { $("punto").classList.toggle("ok", ok); $("conexion").textContent = texto; }
+cliente.on("connect", () => { conexion(true, "Conectado"); cliente.subscribe(TEMA_ESTADO); });
+cliente.on("reconnect", () => conexion(false, "Reconectando…"));
+cliente.on("offline", () => conexion(false, "Sin conexión"));
+cliente.on("error", () => conexion(false, "Error de conexión"));
+cliente.on("message", (tema, msg) => {
+  let e; try { e = JSON.parse(msg.toString()).estado; } catch (_) { return; }
+  if (e === "meta" && !ganado) celebrar();
+  if (e === "jugando") ocultarVictoria();
+});
+
+// Publica a HZ mientras se toca la palanca o el botón; al soltar manda unos ceros y se calla
+// (así varios celulares abiertos no se pisan cuando nadie está jugando).
+setInterval(() => {
+  if (!cliente.connected) return;
+  if (!activo && sw === 1 && cerosPendientes <= 0) return;
+  if (!activo && sw === 1) cerosPendientes--;
+  cliente.publish(TEMA, JSON.stringify({ x: +x.toFixed(3), y: +y.toFixed(3), sw }));
+}, 1000 / HZ);
+
+// ---------- palanca ----------
+const base = $("base"), palanca = $("palanca");
+let dedo = null;
+function mover(ev) {
+  const r = base.getBoundingClientRect(), radio = r.width / 2 - palanca.offsetWidth / 2;
+  let dx = ev.clientX - (r.left + r.width / 2), dy = ev.clientY - (r.top + r.height / 2);
+  const d = Math.hypot(dx, dy);
+  if (d > radio) { dx *= radio / d; dy *= radio / d; }
+  palanca.style.transform = `translate(calc(-50% + ${dx}px), calc(-50% + ${dy}px))`;
+  x = dx / radio; y = -dy / radio;                       // arriba = +y
+  $("vx").textContent = (x >= 0 ? "+" : "") + x.toFixed(2);
+  $("vy").textContent = (y >= 0 ? "+" : "") + y.toFixed(2);
+}
+function soltar() {
+  dedo = null; activo = false; x = y = 0; cerosPendientes = 5;
+  palanca.classList.remove("arrastrando");
+  palanca.style.transform = "translate(-50%,-50%)";
+  $("vx").textContent = $("vy").textContent = "+0.00";
+}
+base.addEventListener("pointerdown", ev => {
+  dedo = ev.pointerId; base.setPointerCapture(dedo); activo = true;
+  palanca.classList.add("arrastrando"); mover(ev);
+  if (navigator.vibrate) navigator.vibrate(10);
+});
+base.addEventListener("pointermove", ev => { if (ev.pointerId === dedo) mover(ev); });
+base.addEventListener("pointerup", ev => { if (ev.pointerId === dedo) soltar(); });
+base.addEventListener("pointercancel", ev => { if (ev.pointerId === dedo) soltar(); });
+
+// ---------- botón (sw = 0 mientras está presionado) ----------
+const boton = $("boton");
+boton.addEventListener("pointerdown", ev => { ev.preventDefault(); sw = 0; boton.classList.add("activo"); if (navigator.vibrate) navigator.vibrate(25); });
+const soltarBoton = () => { if (sw === 0) { sw = 1; cerosPendientes = 5; } boton.classList.remove("activo"); };
+["pointerup", "pointercancel", "pointerleave"].forEach(t => boton.addEventListener(t, soltarBoton));
+
+// ---------- victoria: música (fanfarria original con Web Audio) y confeti ----------
+let audio = null, ganado = false;
+function prepararAudio() {                       // los navegadores solo dejan sonar después de un toque
+  if (!audio) { const C = window.AudioContext || window.webkitAudioContext; if (C) audio = new C(); }
+  if (audio && audio.state === "suspended") audio.resume();
+}
+document.addEventListener("pointerdown", prepararAudio, { capture: true });
+function nota(frec, ini, dur, tipo = "square", vol = 0.12) {
+  const o = audio.createOscillator(), g = audio.createGain(), t = audio.currentTime + ini;
+  o.type = tipo; o.frequency.value = frec;
+  g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(vol, t + 0.02);
+  g.gain.setValueAtTime(vol, t + dur * 0.7); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  o.connect(g).connect(audio.destination); o.start(t); o.stop(t + dur + 0.05);
+}
+function musicaVictoria() {
+  if (!audio) return;
+  const N = { G4:392, C5:523.25, E5:659.25, G5:783.99, A5:880, B5:987.77, C6:1046.5, D6:1174.66, E6:1318.5 };
+  const melodia = [["G4",0,.12],["C5",.12,.12],["E5",.24,.12],["G5",.36,.24],["E5",.6,.12],["G5",.72,.5],
+                   ["A5",1.3,.14],["B5",1.44,.14],["C6",1.58,.14],["D6",1.72,.3],["E6",2.05,.9]];
+  melodia.forEach(([n, t, d]) => nota(N[n], t, d));
+  [[N.C5, 0], [N.G4, 0.72], [N.C5, 2.05]].forEach(([f, t]) => nota(f / 2, t, 0.7, "triangle", 0.18));   // bajo
+  [[N.E5, 2.05], [N.G5, 2.05]].forEach(([f, t]) => nota(f, t, 0.9, "sawtooth", 0.05));                   // acorde final
+}
+function confeti() {
+  const colores = ["#f59e0b", "#38bdf8", "#22c55e", "#ef4444", "#a78bfa", "#fde68a"], v = $("victoria");
+  for (let i = 0; i < 70; i++) {
+    const c = document.createElement("div"); c.className = "confeti";
+    c.style.left = Math.random() * 100 + "vw"; c.style.background = colores[i % colores.length];
+    c.style.animationDuration = 2.2 + Math.random() * 2.2 + "s"; c.style.animationDelay = Math.random() * 0.8 + "s";
+    v.appendChild(c); setTimeout(() => c.remove(), 5500);
+  }
+}
+function celebrar() {
+  ganado = true; soltar();
+  $("victoria").classList.add("visible");
+  musicaVictoria(); confeti();
+  if (navigator.vibrate) navigator.vibrate([150, 80, 150, 80, 400]);
+}
+function ocultarVictoria() { ganado = false; $("victoria").classList.remove("visible"); }
+// "Jugar otra vez": manda el botón (sw = 0) un momento; la ESP centra, reinicia y publica "jugando"
+$("otraVez").addEventListener("click", () => { sw = 0; setTimeout(() => { sw = 1; cerosPendientes = 5; }, 400); ocultarVictoria(); });
+
+// Si la app pasa a segundo plano, soltar todo
+document.addEventListener("visibilitychange", () => { if (document.hidden) { soltar(); soltarBoton(); } });
+</script>
+</body>
+</html>

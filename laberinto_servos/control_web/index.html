@@ -1,0 +1,280 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Control del laberinto — Grupo 7</title>
+<script src="https://unpkg.com/mqtt@5.10.1/dist/mqtt.min.js"></script>
+<style>
+  :root { --fondo:#f4f5f7; --carta:#fff; --texto:#1d2330; --suave:#6b7280; --borde:#e2e5ea; --acento:#2563eb; --ok:#15803d; --mal:#b91c1c; }
+  @media (prefers-color-scheme: dark) {
+    :root { --fondo:#12151b; --carta:#1b2029; --texto:#e7eaf0; --suave:#9aa3b2; --borde:#2b3240; --acento:#60a5fa; --ok:#4ade80; --mal:#f87171; }
+  }
+  * { box-sizing: border-box; }
+  body { margin:0; font:15px/1.45 system-ui, sans-serif; background:var(--fondo); color:var(--texto); }
+  main { max-width:760px; margin:0 auto; padding:24px 16px 40px; }
+  h1 { font-size:22px; margin:0 0 4px; }
+  .sub { color:var(--suave); margin:0 0 18px; }
+  .fila { display:flex; gap:18px; flex-wrap:wrap; }
+  .carta { background:var(--carta); border:1px solid var(--borde); border-radius:12px; padding:16px; }
+  #pad { width:300px; height:300px; position:relative; touch-action:none; cursor:crosshair; user-select:none;
+         background:
+           linear-gradient(var(--borde),var(--borde)) center/1px 100% no-repeat,
+           linear-gradient(var(--borde),var(--borde)) center/100% 1px no-repeat, var(--carta); }
+  #punto { position:absolute; width:34px; height:34px; margin:-17px 0 0 -17px; border-radius:50%;
+           background:var(--acento); left:50%; top:50%; box-shadow:0 2px 8px rgba(0,0,0,.25); }
+  .lado { flex:1; min-width:260px; display:flex; flex-direction:column; gap:14px; }
+  .estado { display:flex; align-items:center; gap:8px; font-weight:600; }
+  .led { width:10px; height:10px; border-radius:50%; background:var(--suave); }
+  .led.ok { background:var(--ok); } .led.mal { background:var(--mal); }
+  .num { font-variant-numeric:tabular-nums; font-size:28px; font-weight:700; }
+  .eti { color:var(--suave); font-size:13px; }
+  .teclas { display:grid; grid-template-columns:repeat(3,44px); gap:6px; justify-content:start; }
+  .k { height:44px; border:1px solid var(--borde); border-radius:8px; display:grid; place-items:center; font-weight:700; background:var(--fondo); }
+  .k.on { background:var(--acento); color:#fff; border-color:var(--acento); }
+  .k.esp { grid-column:1 / span 3; }
+  .modo { display:flex; gap:6px; margin-top:10px; }
+  .modo button, .btn { font:inherit; font-weight:600; padding:8px 12px; min-height:40px; border-radius:8px; border:1px solid var(--borde); background:var(--fondo); color:var(--texto); cursor:pointer; }
+  .modo button.on { background:var(--acento); border-color:var(--acento); color:#fff; }
+  .btn { margin-top:10px; width:100%; }
+  #registro { margin:8px 0 0; max-height:110px; overflow:auto; font:12px/1.4 ui-monospace, monospace; color:var(--suave); white-space:pre-wrap; }
+  #meta { display:none; background:var(--ok); color:#fff; text-align:center; font-size:22px; font-weight:800; padding:14px; border-radius:12px; }
+  code { background:var(--fondo); padding:1px 5px; border-radius:4px; }
+  details { color:var(--suave); }
+  input { width:100%; padding:6px 8px; border:1px solid var(--borde); border-radius:6px; background:var(--fondo); color:var(--texto); }
+</style>
+</head>
+<body>
+<main>
+  <h1>Control del laberinto</h1>
+  <p class="sub">WASD o flechas para inclinar · Espacio = botón (centrar / nueva partida) · también se puede arrastrar el punto</p>
+
+  <div id="meta">¡LLEGÓ A LA META!</div>
+
+  <div class="fila" style="margin-top:14px">
+    <div class="carta"><div id="pad"><div id="punto"></div></div></div>
+    <div class="lado">
+      <div class="carta">
+        <div class="eti">Enviar por</div>
+        <div class="modo"><button id="mBroker" class="on">Broker (Wi-Fi)</button><button id="mSerial">Cable USB</button></div>
+        <div class="estado" style="margin-top:12px"><span id="led" class="led"></span><span id="conexion">Conectando…</span></div>
+        <div class="eti" id="detalle">broker.emqx.io</div>
+        <button class="btn" id="bPuerto" hidden>Conectar la ESP por USB</button>
+        <pre id="registro" hidden></pre>
+      </div>
+      <div class="carta fila" style="gap:28px">
+        <div><div class="eti">S1 · marco (W/S)</div><div class="num" id="s1">0,0°</div></div>
+        <div><div class="eti">S2 · laberinto (A/D)</div><div class="num" id="s2">0,0°</div></div>
+      </div>
+      <div class="carta">
+        <div class="teclas">
+          <span></span><span class="k" id="kW">W</span><span></span>
+          <span class="k" id="kA">A</span><span class="k" id="kS">S</span><span class="k" id="kD">D</span>
+          <span class="k esp" id="kEsp">Espacio</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <details class="carta" style="margin-top:18px">
+    <summary>Detalles</summary>
+    <p>Modo broker: publica <code>{"x":-1..1,"y":-1..1,"sw":0|1}</code> 20 veces por segundo en el tema de abajo. Modo cable USB: manda <code>j x y sw</code> por el puerto serial (115200), solo en Chrome o Edge, y escucha el estado del laberinto.
+       Shift mientras mueves = inclinación a la mitad, para movimientos finos.</p>
+    <label class="eti">Tema del control <input id="tema" value="tecdigital/g7/laberinto/control"></label>
+    <label class="eti" style="display:block;margin-top:8px">Tema del estado <input id="temaEstado" value="tecdigital/g7/laberinto/estado"></label>
+    <p class="eti" id="ultimo">—</p>
+  </details>
+</main>
+
+<script>
+const LIMITE = 12;                 // ° que el laberinto usa para x/y = ±1 (solo para mostrar)
+const SUBIDA = 2.5, BAJADA = 4;    // velocidad con la que el "joystick" va al tope y vuelve al centro (por segundo)
+const teclas = { w:false, a:false, s:false, d:false, shift:false, espacio:false };
+let x = 0, y = 0, arrastrando = false, cliente = null;
+
+const $ = id => document.getElementById(id);
+const fmt = v => (v >= 0 ? "+" : "") + v.toFixed(1).replace(".", ",") + "°";
+
+// ---------- MQTT por WebSocket seguro ----------
+function conectar() {
+  cliente = mqtt.connect("wss://broker.emqx.io:8084/mqtt", {
+    clientId: "web-laberinto-g7-" + Math.random().toString(16).slice(2, 8),
+    reconnectPeriod: 2000, connectTimeout: 8000, clean: true,
+  });
+  cliente.on("connect", () => {
+    $("led").className = "led ok"; $("conexion").textContent = "Conectado al broker";
+    cliente.subscribe($("temaEstado").value);
+  });
+  cliente.on("reconnect", () => { $("led").className = "led"; $("conexion").textContent = "Reconectando…"; });
+  cliente.on("offline", () => { $("led").className = "led mal"; $("conexion").textContent = "Sin conexión"; });
+  cliente.on("error", e => { $("led").className = "led mal"; $("detalle").textContent = "Error: " + e.message; });
+  cliente.on("message", (tema, msg) => {
+    try {
+      const d = JSON.parse(msg.toString());
+      if (d.estado === "meta") $("meta").style.display = "block";
+      if (d.estado === "jugando") $("meta").style.display = "none";
+    } catch (_) {}
+  });
+}
+
+// ---------- modo: broker o cable USB (Web Serial, solo Chrome/Edge) ----------
+let modo = "broker", puerto = null, escritor = null;
+function ponerModo(m) {
+  modo = m;
+  $("mBroker").classList.toggle("on", m === "broker");
+  $("mSerial").classList.toggle("on", m === "serial");
+  $("bPuerto").hidden = m !== "serial";
+  $("registro").hidden = m !== "serial";
+  if (m === "broker") {
+    cerrarPuerto();                          // al volver al broker se suelta el cable
+    $("detalle").textContent = "broker.emqx.io";
+    if (!cliente) conectar(); else if (!cliente.connected) cliente.reconnect();
+    estadoBroker();
+  } else {
+    if (cliente) cliente.end(true);          // deja de publicar en el broker
+    cliente = null;
+    if (!("serial" in navigator)) {
+      $("led").className = "led mal"; $("conexion").textContent = "Este navegador no tiene Web Serial";
+      $("detalle").textContent = "Abre la página en Chrome o Edge para usar el cable USB.";
+      $("bPuerto").hidden = true;
+      return;
+    }
+    $("led").className = escritor ? "led ok" : "led";
+    $("conexion").textContent = escritor ? "ESP conectada por USB" : "Sin puerto";
+    $("detalle").textContent = "Cierra el monitor serial de Arduino: el puerto no se puede compartir.";
+  }
+}
+function estadoBroker() {
+  const ok = cliente && cliente.connected;
+  $("led").className = ok ? "led ok" : "led"; $("conexion").textContent = ok ? "Conectado al broker" : "Conectando…";
+}
+$("mBroker").onclick = () => ponerModo("broker");
+$("mSerial").onclick = () => ponerModo("serial");
+
+let lector = null, cierreLectura = null;
+async function abrirPuerto() {
+  try {
+    puerto = await navigator.serial.requestPort();
+    await puerto.open({ baudRate: 115200 });
+    escritor = puerto.writable.getWriter();
+    const deco = new TextDecoderStream();
+    cierreLectura = puerto.readable.pipeTo(deco.writable).catch(() => {});
+    lector = deco.readable.getReader();
+    $("led").className = "led ok"; $("conexion").textContent = "ESP conectada por USB";
+    $("bPuerto").textContent = "Desconectar el puerto";
+    leerPuerto();
+  } catch (e) {
+    $("led").className = "led mal"; $("conexion").textContent = "No se pudo abrir el puerto";
+    $("detalle").textContent = e.message;
+  }
+}
+
+// Suelta el puerto para que lo puedan usar Arduino, el monitor serial o la subida de código.
+async function cerrarPuerto() {
+  const p = puerto; if (!p) return;
+  puerto = null;
+  try { if (lector) await lector.cancel(); } catch (_) {}
+  try { if (cierreLectura) await cierreLectura; } catch (_) {}
+  try { if (escritor) { await escritor.close(); } } catch (_) { try { escritor.releaseLock(); } catch (_) {} }
+  lector = null; escritor = null;
+  try { await p.close(); } catch (_) {}
+  $("bPuerto").textContent = "Conectar la ESP por USB";
+  if (modo === "serial") { $("led").className = "led"; $("conexion").textContent = "Puerto liberado"; }
+}
+$("bPuerto").onclick = () => (puerto ? cerrarPuerto() : abrirPuerto());
+
+async function leerPuerto() {
+  let resto = "";
+  try {
+    for (;;) {
+      const { value, done } = await lector.read();
+      if (done) break;
+      resto += value;
+      const lineas = resto.split("\n"); resto = lineas.pop();
+      for (const l of lineas) {
+        if (l.includes("GANASTE")) $("meta").style.display = "block";
+        if (l.includes("Nueva partida")) $("meta").style.display = "none";
+        const r = $("registro");
+        r.textContent = (r.textContent + l + "\n").split("\n").slice(-8).join("\n");
+      }
+    }
+  } catch (e) { /* cable desconectado o puerto cerrado */ }
+  if (puerto) {                                  // se cayó solo (cable): soltar todo
+    await cerrarPuerto();
+    $("led").className = "led mal"; $("conexion").textContent = "Se desconectó la ESP";
+  }
+}
+
+let enviando = false;
+async function enviarSerial() {
+  if (!escritor || enviando) return;
+  enviando = true;
+  try { await escritor.write(new TextEncoder().encode(`j ${x.toFixed(3)} ${y.toFixed(3)} ${teclas.espacio ? 0 : 1}\n`)); }
+  catch (e) { escritor = null; }
+  enviando = false;
+}
+
+function publicar() {
+  if (modo === "serial") { enviarSerial(); return; }
+  if (!cliente || !cliente.connected) return;
+  const m = JSON.stringify({ x: +x.toFixed(3), y: +y.toFixed(3), sw: teclas.espacio ? 0 : 1 });
+  cliente.publish($("tema").value, m);
+  $("ultimo").textContent = "Último enviado: " + m;
+}
+
+// ---------- teclado ----------
+const MAPA = { w:"w", arrowup:"w", s:"s", arrowdown:"s", a:"a", arrowleft:"a", d:"d", arrowright:"d", " ":"espacio", shift:"shift" };
+function tecla(e, abajo) {
+  if (e.target.tagName === "INPUT") return;
+  const t = MAPA[e.key.toLowerCase()];
+  if (!t) return;
+  e.preventDefault();
+  teclas[t] = abajo;
+  const id = { w:"kW", a:"kA", s:"kS", d:"kD", espacio:"kEsp" }[t];
+  if (id) $(id).classList.toggle("on", abajo);
+}
+addEventListener("keydown", e => tecla(e, true));
+addEventListener("keyup", e => tecla(e, false));
+addEventListener("pagehide", () => cerrarPuerto());
+addEventListener("blur", () => { for (const k in teclas) teclas[k] = false; document.querySelectorAll(".k").forEach(k => k.classList.remove("on")); });
+
+// ---------- arrastrar el punto ----------
+const pad = $("pad");
+function desdePuntero(e) {
+  const r = pad.getBoundingClientRect();
+  x = Math.max(-1, Math.min(1, ((e.clientX - r.left) / r.width) * 2 - 1));
+  y = Math.max(-1, Math.min(1, 1 - ((e.clientY - r.top) / r.height) * 2));
+}
+pad.addEventListener("pointerdown", e => { arrastrando = true; pad.setPointerCapture(e.pointerId); desdePuntero(e); });
+pad.addEventListener("pointermove", e => { if (arrastrando) desdePuntero(e); });
+pad.addEventListener("pointerup", () => { arrastrando = false; });
+pad.addEventListener("pointercancel", () => { arrastrando = false; });
+
+// ---------- bucle: mueve el "joystick" suave hacia donde apuntan las teclas ----------
+function acercar(v, meta, dt) {
+  const vel = meta === 0 ? BAJADA : SUBIDA;
+  const paso = vel * dt;
+  return Math.abs(meta - v) <= paso ? meta : v + Math.sign(meta - v) * paso;
+}
+let tPrev = performance.now();
+function cuadro(t) {
+  const dt = Math.min(0.1, (t - tPrev) / 1000); tPrev = t;
+  if (!arrastrando) {
+    const tope = teclas.shift ? 0.5 : 1;
+    const mx = (teclas.d - teclas.a) * tope, my = (teclas.w - teclas.s) * tope;
+    x = acercar(x, mx, dt); y = acercar(y, my, dt);
+  }
+  if (teclas.espacio) { x = 0; y = 0; }
+  $("punto").style.left = (50 + x * 50) + "%";
+  $("punto").style.top = (50 - y * 50) + "%";
+  $("s1").textContent = fmt(y * LIMITE);
+  $("s2").textContent = fmt(x * LIMITE);
+  requestAnimationFrame(cuadro);
+}
+
+conectar();
+setInterval(publicar, 50);     // 20 veces por segundo
+requestAnimationFrame(cuadro);
+</script>
+</body>
+</html>
